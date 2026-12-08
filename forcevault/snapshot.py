@@ -1,16 +1,27 @@
 class Snapshot:
-    def __init__(self, reader, rows):
+    """A closable, with-able left-closed/right-open range read point.
+
+    The entry plan is frozen at construction: each entry carries the
+    open-time winning Ref and every same-version replica known then.  Leases
+    are pinned on every segment named by the plan, so later replacement or
+    compaction (which may drop and unlink segments) cannot change what this
+    read point emits, and a damaged primary extent can be served from a
+    pinned same-version replica.  Iteration yields rows in key order.
+    """
+
+    def __init__(self, reader, plan):
         self.reader = reader
-        self.rows = iter(rows)
+        self.entries = iter(plan)
         self.leases = {}
         self.closed = False
         try:
-            for row in rows:
-                if row.name not in self.leases:
-                    try:
-                        self.leases[row.name] = reader.payloads.open(row.name)
-                    except FileNotFoundError:
-                        self.leases[row.name] = None
+            for _key, primary, candidates in plan:
+                for ref in candidates:
+                    if ref.name not in self.leases:
+                        try:
+                            self.leases[ref.name] = reader.payloads.open(ref.name)
+                        except FileNotFoundError:
+                            self.leases[ref.name] = None
         except BaseException:
             self.close()
             raise
@@ -21,8 +32,8 @@ class Snapshot:
     def __next__(self):
         if self.closed:
             raise StopIteration
-        row = next(self.rows)
-        return row.key, self.reader.read(row, self.leases[row.name])
+        key, primary, candidates = next(self.entries)
+        return key, self.reader.resolve(primary, self.leases, candidates)
 
     def close(self):
         for lease in self.leases.values():

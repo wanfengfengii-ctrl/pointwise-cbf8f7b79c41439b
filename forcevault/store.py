@@ -8,7 +8,7 @@ from .payload import Payloads
 from .reader import Reader
 from .repair import repair
 from .snapshot import Snapshot
-from .versions import selected
+from .versions import freeze
 
 
 class Store:
@@ -31,7 +31,7 @@ class Store:
     def snapshot(self, start=None, stop=None):
         check_bounds(start, stop)
         with self.lock:
-            return Snapshot(self.reader, selected(self.catalog.runs.values(), start, stop))
+            return Snapshot(self.reader, freeze(self.catalog.runs.values(), start, stop))
 
     def flush(self):
         return compact(self, None, None, pending_only=True)

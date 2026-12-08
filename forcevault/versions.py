@@ -13,6 +13,30 @@ def selected(runs, start=None, stop=None):
     return tuple(result[key] for key in sorted(result))
 
 
+def freeze(runs, start=None, stop=None):
+    """Build the stable read plan for a range read point opened now.
+
+    Each in-range key contributes one primary Ref (the winning version at
+    open time, chosen exactly like :func:`selected`) plus every catalog Ref
+    carrying the same ``(key, version)``.  Those same-version Refs are
+    complete replicas of the open-time sample: a damaged primary extent can
+    be rescued from another replica without ever substituting a newer
+    version of the same key.  The plan (and the leases pinned to its segment
+    files) stays valid after later replacement or compaction drops runs.
+    """
+    primaries = selected(runs, start, stop)
+    groups = {}
+    for run in runs:
+        for row in run.rows:
+            groups.setdefault((row.key, row.version), []).append(row)
+    plan = []
+    for primary in primaries:
+        replicas = groups.get((primary.key, primary.version), (primary,))
+        candidates = (primary,) + tuple(ref for ref in replicas if ref is not primary)
+        plan.append((primary.key, primary, candidates))
+    return tuple(plan)
+
+
 def latest(runs, key, exclude=None):
     winner = None
     for run in runs:
